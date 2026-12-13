@@ -88,7 +88,14 @@ multi-platform index digest consistently across the Dockerfiles. Verify
 Linux amd64 and arm64 builds, the target-native dependency check, and startup
 against a disposable database. Record the nginx APK version printed during
 the bundled build. Keep rollback images because the Alpine package feed changes.
-The pnpm download caches are disposable and scoped to the toolchain and architecture.
+
+The web build runs on the build host. Both API stages run on the target platform,
+so cross-builds need a native worker or QEMU for each target. The API build
+stages the locked esbuild platform package used by react-email. The production
+install omits optional adapters and disables lifecycle scripts. When adding a
+native dependency, check its runtime files and extend the build-time smoke test.
+BuildKit keeps separate pnpm stores per architecture. The API stages share
+registry metadata across architectures. All these caches are disposable.
 
 ## Optional features
 
