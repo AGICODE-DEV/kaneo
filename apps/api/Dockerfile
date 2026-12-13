@@ -50,23 +50,24 @@ RUN pnpm run build
 # Install native transitive dependencies under the target Node ABI and musl.
 FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS prod-deps
 
-RUN corepack enable && corepack prepare pnpm@12.15.0 --activate
-
 WORKDIR /app
 
-COPY pnpm-workspace.yaml package.json pnpm-lock.yaml vite.config.ts ./
-COPY patches ./patches
-COPY packages/typescript-config/package.json ./packages/typescript-config/
-COPY packages/libs/package.json ./packages/libs/
-COPY packages/email/package.json ./packages/email/
-COPY packages/permissions/package.json ./packages/permissions/
-COPY packages/importers/package.json ./packages/importers/
-COPY packages/mcp/package.json ./packages/mcp/
-COPY apps/api/package.json ./apps/api/
+# Keep the production inputs identical to Dockerfile.kaneo for layer reuse.
+COPY --from=builder /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
+COPY --from=builder /app/patches ./patches
+COPY --from=builder /app/apps/api/package.json ./apps/api/
+COPY --from=builder /app/packages/typescript-config/package.json ./packages/typescript-config/
+COPY --from=builder /app/packages/libs/package.json ./packages/libs/
+COPY --from=builder /app/packages/email/package.json ./packages/email/
+COPY --from=builder /app/packages/permissions/package.json ./packages/permissions/
+COPY --from=builder /app/packages/importers/package.json ./packages/importers/
+COPY --from=builder /app/packages/mcp/package.json ./packages/mcp/
 
 ARG TARGETARCH
 RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${TARGETARCH},target=/pnpm/store,sharing=locked \
   sed -i 's/"prepare": "husky"/"prepare": ""/g' package.json && \
+  corepack enable && \
+  corepack prepare pnpm@12.15.0 --activate && \
   HUSKY=0 NODE_ENV=production pnpm install --prod --frozen-lockfile --no-optional --store-dir=/pnpm/store
 
 # Production stage
