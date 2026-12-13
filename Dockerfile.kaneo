@@ -1,7 +1,6 @@
-FROM --platform=$BUILDPLATFORM node:24.22.1-alpine AS api-builder
+FROM --platform=$BUILDPLATFORM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS api-builder
 
-RUN apk add --no-cache python3 make g++ && \
-  corepack enable && \
+RUN corepack enable && \
   corepack prepare pnpm@12.15.0 --activate
 
 WORKDIR /app
@@ -16,7 +15,9 @@ COPY packages/importers/package.json ./packages/importers/
 COPY packages/mcp/package.json ./packages/mcp/
 COPY apps/api/package.json ./apps/api/
 
-RUN pnpm install --frozen-lockfile
+ARG BUILDARCH
+RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${BUILDARCH},target=/pnpm/store,sharing=locked \
+  pnpm install --frozen-lockfile --store-dir=/pnpm/store
 
 COPY packages/typescript-config ./packages/typescript-config
 COPY packages/email ./packages/email
@@ -39,10 +40,8 @@ RUN pnpm run build
 WORKDIR /app/apps/api
 RUN pnpm run build
 
-# Assembles the production node_modules on the BUILD platform (native, no QEMU emulation).
-# All API runtime deps are pure JavaScript (bcrypt was replaced with bcryptjs), so this
-# node_modules is architecture-independent and is copied into the runtime stage below.
-FROM --platform=$BUILDPLATFORM node:24.22.1-alpine AS api-runtime
+# Install native transitive dependencies under the target Node ABI and musl.
+FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS api-runtime
 
 WORKDIR /app
 
@@ -56,22 +55,16 @@ COPY --from=api-builder /app/packages/permissions/package.json ./packages/permis
 COPY --from=api-builder /app/packages/importers/package.json ./packages/importers/
 COPY --from=api-builder /app/packages/mcp/package.json ./packages/mcp/
 
-RUN sed -i 's/"prepare": "husky"/"prepare": ""/g' package.json && \
+ARG TARGETARCH
+RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${TARGETARCH},target=/pnpm/store,sharing=locked \
+  sed -i 's/"prepare": "husky"/"prepare": ""/g' package.json && \
   corepack enable && \
   corepack prepare pnpm@12.15.0 --activate && \
-  HUSKY=0 NODE_ENV=production pnpm install --prod --frozen-lockfile --no-optional
+  HUSKY=0 NODE_ENV=production pnpm install --prod --frozen-lockfile --no-optional --store-dir=/pnpm/store
 
-COPY --from=api-builder /app/apps/api/dist ./apps/api/dist
-COPY --from=api-builder /app/apps/api/drizzle ./apps/api/drizzle
-COPY --from=api-builder /app/packages/email ./packages/email
-COPY --from=api-builder /app/packages/permissions ./packages/permissions
-COPY --from=api-builder /app/packages/importers/dist ./packages/importers/dist
-COPY --from=api-builder /app/packages/mcp/dist ./packages/mcp/dist
+FROM --platform=$BUILDPLATFORM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS web-builder
 
-FROM --platform=$BUILDPLATFORM node:24.22.1-alpine AS web-builder
-
-RUN apk add --no-cache python3 make g++ && \
-  corepack enable && \
+RUN corepack enable && \
   corepack prepare pnpm@12.15.0 --activate
 
 WORKDIR /app
@@ -81,13 +74,17 @@ COPY patches ./patches
 COPY apps/web/package.json ./apps/web/
 COPY packages/typescript-config/package.json ./packages/typescript-config/
 COPY packages/libs/package.json ./packages/libs/
+COPY packages/permissions/package.json ./packages/permissions/
+
+ARG BUILDARCH
+RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${BUILDARCH},target=/pnpm/store,sharing=locked \
+  pnpm install --frozen-lockfile --store-dir=/pnpm/store
+
 COPY packages/typescript-config ./packages/typescript-config
 COPY packages/libs ./packages/libs
 COPY packages/permissions ./packages/permissions
 COPY i18n ./i18n
 COPY apps/web ./apps/web
-
-RUN pnpm install --frozen-lockfile
 
 WORKDIR /app/packages/permissions
 RUN pnpm run build
@@ -95,10 +92,11 @@ RUN pnpm run build
 WORKDIR /app/apps/web
 RUN pnpm run build && find dist -type f -name '*.map' -delete
 
-FROM node:24.22.1-alpine AS runtime
+FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS runtime
 
 # Alpine replaces older package patches, so accept later security fixes too.
 RUN apk add --no-cache 'nginx>=1.30.6' && \
+  apk info -v nginx && \
   addgroup -g 1001 appuser && \
   adduser -u 1001 -G appuser -D appuser && \
   mkdir -p /app /app/apps/api/data /var/lib/kaneo /docker-entrypoint.d && \
@@ -110,9 +108,16 @@ WORKDIR /app
 
 COPY --from=api-runtime --chown=appuser:appuser /app /app
 
-# Fail the build early if the runtime dependency layout is broken on the target architecture
-RUN cd /app/apps/api && node -e "const fs=require('fs');for(const m of ['bcryptjs','hono','pg','drizzle-orm','better-auth','ioredis','valibot','octokit','@modelcontextprotocol/sdk']){fs.accessSync('node_modules/'+m+'/package.json')}for(const m of ['email','permissions','importers']){fs.accessSync('node_modules/@kaneo/'+m+'/dist/index.js')}" && \
-  node --input-type=module -e "import { registerTools } from '@kaneo/mcp/tools'; if (typeof registerTools !== 'function') process.exit(1)"
+COPY --from=api-builder --chown=appuser:appuser /app/apps/api/dist ./apps/api/dist
+COPY --from=api-builder --chown=appuser:appuser /app/apps/api/drizzle ./apps/api/drizzle
+COPY --from=api-builder --chown=appuser:appuser /app/packages/email/dist ./packages/email/dist
+COPY --from=api-builder --chown=appuser:appuser /app/packages/permissions/dist ./packages/permissions/dist
+COPY --from=api-builder --chown=appuser:appuser /app/packages/importers/dist ./packages/importers/dist
+COPY --from=api-builder --chown=appuser:appuser /app/packages/mcp/dist ./packages/mcp/dist
+
+# Exercise the same package resolution as the running API on each platform.
+RUN --mount=type=bind,source=deploy/check-api-runtime.mjs,target=/app/apps/api/check-runtime.mjs \
+  node /app/apps/api/check-runtime.mjs
 
 COPY --from=web-builder --chown=appuser:appuser /app/apps/web/dist /usr/share/nginx/html
 COPY apps/web/nginx.main.conf /etc/nginx/nginx.conf

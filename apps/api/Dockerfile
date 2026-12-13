@@ -1,9 +1,7 @@
 # Build stage
-FROM --platform=$BUILDPLATFORM node:24.22.1-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS builder
 
-# Install build dependencies in a single layer
-RUN apk add --no-cache python3 make g++ && \
-  corepack enable && \
+RUN corepack enable && \
   corepack prepare pnpm@12.15.0 --activate
 
 WORKDIR /app
@@ -20,7 +18,9 @@ COPY packages/mcp/package.json ./packages/mcp/
 COPY apps/api/package.json ./apps/api/
 
 # Install dependencies
-RUN pnpm install --frozen-lockfile
+ARG BUILDARCH
+RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${BUILDARCH},target=/pnpm/store,sharing=locked \
+  pnpm install --frozen-lockfile --store-dir=/pnpm/store
 
 # Copy source files
 COPY packages/typescript-config ./packages/typescript-config
@@ -44,15 +44,11 @@ RUN pnpm run build
 WORKDIR /app/packages/importers
 RUN pnpm run build
 
-# Fix TypeScript config and build API
 WORKDIR /app/apps/api
-RUN sed -i 's/"extends": "@kaneo\/typescript-config\/base.json"/"extends": "..\/..\/packages\/typescript-config\/base.json"/g' /app/apps/api/tsconfig.json && \
-  pnpm run build
+RUN pnpm run build
 
-# Production dependencies stage - runs on the BUILD platform (native, no QEMU emulation).
-# All API runtime deps are pure JavaScript (bcrypt was replaced with bcryptjs), so the
-# resulting node_modules is architecture-independent and safe to copy into the arm64 runtime.
-FROM --platform=$BUILDPLATFORM node:24.22.1-alpine AS prod-deps
+# Install native transitive dependencies under the target Node ABI and musl.
+FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS prod-deps
 
 RUN corepack enable && corepack prepare pnpm@12.15.0 --activate
 
@@ -68,11 +64,13 @@ COPY packages/importers/package.json ./packages/importers/
 COPY packages/mcp/package.json ./packages/mcp/
 COPY apps/api/package.json ./apps/api/
 
-RUN sed -i 's/"prepare": "husky"/"prepare": ""/g' package.json && \
-  HUSKY=0 NODE_ENV=production pnpm install --prod --frozen-lockfile --no-optional
+ARG TARGETARCH
+RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${TARGETARCH},target=/pnpm/store,sharing=locked \
+  sed -i 's/"prepare": "husky"/"prepare": ""/g' package.json && \
+  HUSKY=0 NODE_ENV=production pnpm install --prod --frozen-lockfile --no-optional --store-dir=/pnpm/store
 
-# Production stage - use specific version tag without SHA256
-FROM node:24.22.1-alpine AS runtime
+# Production stage
+FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS runtime
 
 # Set up user in a single layer
 RUN addgroup -g 1001 appuser && \
@@ -83,20 +81,20 @@ RUN addgroup -g 1001 appuser && \
 WORKDIR /app
 ENV NODE_ENV=production
 
-# Production node_modules built natively on the build platform (pure JS, arch-independent)
+# Production node_modules for the target platform
 COPY --from=prod-deps --chown=appuser:appuser /app ./
 
 # Built application and workspace packages
 COPY --from=builder --chown=appuser:appuser /app/apps/api/dist ./apps/api/dist
 COPY --from=builder --chown=appuser:appuser /app/apps/api/drizzle ./apps/api/drizzle
-COPY --from=builder --chown=appuser:appuser /app/packages/email ./packages/email
-COPY --from=builder --chown=appuser:appuser /app/packages/permissions ./packages/permissions
+COPY --from=builder --chown=appuser:appuser /app/packages/email/dist ./packages/email/dist
+COPY --from=builder --chown=appuser:appuser /app/packages/permissions/dist ./packages/permissions/dist
 COPY --from=builder --chown=appuser:appuser /app/packages/importers/dist ./packages/importers/dist
 COPY --from=builder --chown=appuser:appuser /app/packages/mcp/dist ./packages/mcp/dist
 
-# Fail the build early if the runtime dependency layout is broken on the target architecture
-RUN cd /app/apps/api && node -e "const fs=require('fs');for(const m of ['bcryptjs','hono','pg','drizzle-orm','better-auth','ioredis','valibot','octokit','@modelcontextprotocol/sdk']){fs.accessSync('node_modules/'+m+'/package.json')}for(const m of ['email','permissions','importers']){fs.accessSync('node_modules/@kaneo/'+m+'/dist/index.js')}" && \
-  node --input-type=module -e "import { registerTools } from '@kaneo/mcp/tools'; if (typeof registerTools !== 'function') process.exit(1)"
+# Exercise the same package resolution as the running API on each platform.
+RUN --mount=type=bind,source=deploy/check-api-runtime.mjs,target=/app/apps/api/check-runtime.mjs \
+  node /app/apps/api/check-runtime.mjs
 
 # Switch to non-root user
 USER appuser

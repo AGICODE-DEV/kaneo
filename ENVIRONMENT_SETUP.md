@@ -53,6 +53,43 @@ curl --fail http://localhost:1337/api/health
 
 The first non-guest account completes instance setup. Keep this local instance private until you have created it.
 
+## Split Docker development stack
+
+Create a separate `.env.local` in the repository root with development-only
+`POSTGRES_PASSWORD`, `AUTH_SECRET`, `KANEO_CLIENT_URL=http://localhost:5173` and
+`KANEO_API_URL=http://localhost:1337/api`. Leave `DATABASE_URL` unset to use the
+Compose service `postgres`. Keep the browser-specific Vite overrides in
+`apps/web/.env.local` for host-native development.
+
+```sh
+docker compose --env-file .env.local -f compose.local.yml config --quiet
+docker compose --env-file .env.local -f compose.local.yml up -d --build --wait postgres api web
+```
+
+The CLI env file supplies the explicit PostgreSQL and public web settings.
+Only the API reads the full file. All development ports bind to loopback.
+The optional docs service uses port 3421. The default development project
+`kaneo-dev` uses its own `kaneo-dev_postgres_data` volume. Older local setups
+may have used `kaneo_postgres_data` alongside the bundled stack. Confirm ownership
+and back up the old database before moving any data. A fresh volume starts empty.
+The API automatically applies migrations on startup.
+
+## Maintaining Docker builds
+
+Use the repository root as the build context for all three Dockerfiles. Keep
+the public placeholders in `apps/web/.env.production`. Pass credentials at
+runtime or through the optional BuildKit secret for Sentry uploads.
+The bundled launcher allows 180 seconds for API startup by default. Set
+`KANEO_STARTUP_TIMEOUT_SECONDS` higher before a known long migration.
+
+Review upstream Node and nginx security updates when preparing releases.
+Resolve each tag with `docker buildx imagetools inspect` and update its
+multi-platform index digest consistently across the Dockerfiles. Verify
+Linux amd64 and arm64 builds, the target-native dependency check, and startup
+against a disposable database. Record the nginx APK version printed during
+the bundled build. Keep rollback images because the Alpine package feed changes.
+The pnpm download caches are disposable and scoped to the toolchain and architecture.
+
 ## Optional features
 
 Use the [environment reference](https://kaneo.app/docs/core/installation/environment-variables) for server settings and defaults.

@@ -78,13 +78,25 @@ fi
 /docker-entrypoint.d/05-kaneo-runtime-storage.sh
 /docker-entrypoint.d/env.sh
 
+startup_timeout=${KANEO_STARTUP_TIMEOUT_SECONDS:-180}
+case "$startup_timeout" in
+  *[!0-9]*|0*|??????*)
+    echo "KANEO_STARTUP_TIMEOUT_SECONDS must be an integer from 1 to 99999" >&2
+    exit 1
+    ;;
+esac
+deadline=$(( $(date +%s) + startup_timeout ))
 node --enable-source-maps /app/apps/api/dist/index.js &
 api_pid=$!
 
 echo "Waiting for API to be ready..."
-until wget -Y off --spider --quiet http://127.0.0.1:1337/api/health 2>/dev/null; do
+until wget -Y off -T 3 --spider --quiet http://127.0.0.1:1337/api/health 2>/dev/null; do
   if ! kill -0 "$api_pid" 2>/dev/null; then
     echo "API process exited unexpectedly"
+    exit 1
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "API startup timed out after ${startup_timeout}s" >&2
     exit 1
   fi
   sleep 1

@@ -1,15 +1,20 @@
+# Use docker compose --env-file .env.local -f compose.local.yml ...
+name: kaneo-dev
+
 services:
   postgres:
     image: postgres:16-alpine
-    env_file:
-      - .env.local
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-kaneo}
+      POSTGRES_DB: ${POSTGRES_DB:-kaneo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Pass --env-file .env.local}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kaneo -d kaneo"]
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -19,7 +24,7 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     ports:
-      - "1337:1337"
+      - "127.0.0.1:1337:1337"
     env_file:
       - .env.local
     depends_on:
@@ -31,18 +36,21 @@ services:
 #  redis:
 #    image: valkey/valkey
 #    ports:
-#      - "6379:6379"
+#      - "127.0.0.1:6379:6379"
 
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
     ports:
-      - "5173:5173"
-    env_file:
-      - .env.local
+      - "127.0.0.1:5173:5173"
+    environment:
+      KANEO_CLIENT_URL: ${KANEO_CLIENT_URL:-http://localhost:5173}
+      KANEO_API_URL: ${KANEO_API_URL:-http://localhost:1337/api}
+      KANEO_TURNSTILE_SITE_KEY: ${KANEO_TURNSTILE_SITE_KEY:-}
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
   docs:
@@ -50,7 +58,7 @@ services:
     working_dir: /app/apps/docs
     command: sh -c "npm install -g mintlify && mintlify dev --disable-openapi"
     ports:
-      - "3421:3000"
+      - "127.0.0.1:3421:3000"
     volumes:
       - ./apps/docs:/app/apps/docs
     restart: unless-stopped

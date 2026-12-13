@@ -8,7 +8,14 @@
 **/coverage
 **/dist
 **/node_modules
-.env
-.env.*
+**/.env
+**/.env.*
 !apps/web/.env.production
-*.log
+**/.npmrc
+**/*.pem
+**/*.key
+**/*.log
+**/*.tar
+**/*.tar.gz
+**/.pnpm-store
+apps/api/data

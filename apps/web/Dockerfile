@@ -1,18 +1,8 @@
 # syntax=docker/dockerfile:1
 # Build stage
-FROM --platform=$BUILDPLATFORM node:24.22.1-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS builder
 
-# Sentry org/project are public identifiers (not secrets). The auth token
-# is the only real secret; it is mounted via `--mount=type=secret` during
-# the pnpm build step so it never lands in any layer or image metadata.
-ARG SENTRY_ORG
-ARG SENTRY_PROJECT
-ENV SENTRY_ORG=$SENTRY_ORG
-ENV SENTRY_PROJECT=$SENTRY_PROJECT
-
-# Install build dependencies in a single layer
-RUN apk add --no-cache python3 make g++ && \
-  corepack enable && \
+RUN corepack enable && \
   corepack prepare pnpm@12.15.0 --activate
 
 WORKDIR /app
@@ -26,7 +16,9 @@ COPY packages/libs/package.json ./packages/libs/
 COPY packages/permissions/package.json ./packages/permissions/
 
 # Install dependencies
-RUN pnpm install --frozen-lockfile
+ARG BUILDARCH
+RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${BUILDARCH},target=/pnpm/store,sharing=locked \
+  pnpm install --frozen-lockfile --store-dir=/pnpm/store
 
 # Copy only necessary source code
 COPY packages/typescript-config ./packages/typescript-config
@@ -41,6 +33,14 @@ RUN pnpm run build
 
 # Build the application
 WORKDIR /app/apps/web
+# Sentry org/project are public identifiers (not secrets). The auth token
+# is the only real secret; it is mounted via `--mount=type=secret` during
+# the pnpm build step so it never lands in any layer or image metadata.
+ARG SENTRY_ORG
+ARG SENTRY_PROJECT
+ENV SENTRY_ORG=$SENTRY_ORG
+ENV SENTRY_PROJECT=$SENTRY_PROJECT
+
 # SENTRY_AUTH_TOKEN is optional: only mounted during container builds that
 # need it (e.g., the publish workflows). Local or CI builds without the
 # secret still succeed; the build just runs without it.
@@ -49,7 +49,7 @@ RUN --mount=type=secret,id=SENTRY_AUTH_TOKEN,required=false \
     pnpm run build && find dist -type f -name '*.map' -delete
 
 # Production stage with specific version
-FROM nginx:1.30.6-alpine AS runtime
+FROM nginx:1.30.6-alpine@sha256:901e593c95dc85f5a729f5765516321366ef4ac401821431d408897e95287d0a AS runtime
 
 # Only runtime storage needs write access, including for an arbitrary UID.
 RUN addgroup -g 1001 appuser && \
