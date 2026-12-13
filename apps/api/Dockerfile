@@ -1,6 +1,6 @@
 # Build stage
-# The API builder also supplies the target's locked esbuild executable.
-FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS builder
+# Run the TypeScript toolchain natively, including during cross-builds.
+FROM --platform=$BUILDPLATFORM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS builder
 
 RUN corepack enable && \
   corepack prepare pnpm@12.15.0 --activate
@@ -19,9 +19,13 @@ COPY packages/mcp/package.json ./packages/mcp/
 COPY apps/api/package.json ./apps/api/
 
 # Install dependencies
-ARG TARGETARCH
-RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${TARGETARCH},target=/pnpm/store,sharing=locked \
+# Resolve both release CPUs from the frozen lockfile. The bind mount keeps
+# this builder-only setting out of the production workspace.
+ARG BUILDARCH
+RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${BUILDARCH},target=/pnpm/store,sharing=locked \
   --mount=type=cache,id=kaneo-pnpm12-registry-metadata,target=/root/.cache/pnpm,sharing=locked \
+  --mount=type=bind,source=pnpm-workspace.yaml,target=/app/pnpm-workspace.yaml,rw \
+  printf '\nsupportedArchitectures:\n  cpu: [current, x64, arm64]\n' >> pnpm-workspace.yaml && \
   pnpm install --prefer-offline --frozen-lockfile --store-dir=/pnpm/store
 
 # Copy source files
@@ -47,8 +51,11 @@ WORKDIR /app/packages/importers
 RUN pnpm run build
 
 WORKDIR /app/apps/api
+RUN pnpm run build
+
+ARG TARGETARCH
 RUN --mount=type=bind,source=deploy/stage-esbuild.mjs,target=/app/apps/api/stage-esbuild.mjs \
-  pnpm run build && node stage-esbuild.mjs
+  node stage-esbuild.mjs
 
 # Install native transitive dependencies under the target Node ABI and musl.
 FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS prod-deps

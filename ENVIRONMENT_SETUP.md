@@ -89,9 +89,10 @@ Linux amd64 and arm64 builds, the target-native dependency check, and startup
 against a disposable database. Record the nginx APK version printed during
 the bundled build. Keep rollback images because the Alpine package feed changes.
 
-The web build runs on the build host. Both API stages run on the target platform,
-so cross-builds need a native worker or QEMU for each target. The API build
-stages the locked esbuild platform package used by react-email. The production
+Both compilers run on the build host. The API builder installs the locked
+esbuild packages for x64 and arm64 and selects the binary for the target CPU.
+The production install and runtime checks run on the target platform, so
+cross-builds need a native worker or QEMU for each target. The production
 install omits optional adapters and disables lifecycle scripts. When adding a
 native dependency, check its runtime files and extend the build-time smoke test.
 BuildKit keeps separate pnpm stores per architecture. The API stages share
