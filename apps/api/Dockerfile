@@ -1,5 +1,6 @@
 # Build stage
-FROM --platform=$BUILDPLATFORM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS builder
+# The API builder also supplies the target's locked esbuild executable.
+FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS builder
 
 RUN corepack enable && \
   corepack prepare pnpm@12.15.0 --activate
@@ -18,9 +19,10 @@ COPY packages/mcp/package.json ./packages/mcp/
 COPY apps/api/package.json ./apps/api/
 
 # Install dependencies
-ARG BUILDARCH
-RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${BUILDARCH},target=/pnpm/store,sharing=locked \
-  pnpm install --frozen-lockfile --store-dir=/pnpm/store
+ARG TARGETARCH
+RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${TARGETARCH},target=/pnpm/store,sharing=locked \
+  --mount=type=cache,id=kaneo-pnpm12-registry-metadata,target=/root/.cache/pnpm,sharing=locked \
+  pnpm install --prefer-offline --frozen-lockfile --store-dir=/pnpm/store
 
 # Copy source files
 COPY packages/typescript-config ./packages/typescript-config
@@ -45,7 +47,8 @@ WORKDIR /app/packages/importers
 RUN pnpm run build
 
 WORKDIR /app/apps/api
-RUN pnpm run build
+RUN --mount=type=bind,source=deploy/stage-esbuild.mjs,target=/app/apps/api/stage-esbuild.mjs \
+  pnpm run build && node stage-esbuild.mjs
 
 # Install native transitive dependencies under the target Node ABI and musl.
 FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS prod-deps
@@ -63,12 +66,15 @@ COPY --from=builder /app/packages/permissions/package.json ./packages/permission
 COPY --from=builder /app/packages/importers/package.json ./packages/importers/
 COPY --from=builder /app/packages/mcp/package.json ./packages/mcp/
 
+# Avoid optional database adapters and UI frameworks. Disable lifecycle downloads
+# and supply the one required platform package from the frozen build above.
 ARG TARGETARCH
 RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${TARGETARCH},target=/pnpm/store,sharing=locked \
-  sed -i 's/"prepare": "husky"/"prepare": ""/g' package.json && \
+  --mount=type=cache,id=kaneo-pnpm12-registry-metadata,target=/root/.cache/pnpm,sharing=locked \
   corepack enable && \
   corepack prepare pnpm@12.15.0 --activate && \
-  HUSKY=0 NODE_ENV=production pnpm install --prod --frozen-lockfile --no-optional --store-dir=/pnpm/store
+  NODE_ENV=production pnpm install --prod --prefer-offline --frozen-lockfile --no-optional --ignore-scripts --store-dir=/pnpm/store
+COPY --from=builder /native/ ./node_modules/
 
 # Production stage
 FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS runtime

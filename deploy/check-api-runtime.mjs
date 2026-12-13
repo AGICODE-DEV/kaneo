@@ -27,8 +27,13 @@ for (const name of ["email", "permissions", "importers"]) {
 assert.equal(typeof registerTools, "function");
 assert.equal(typeof nodeProfilingIntegration, "function");
 
-// react-email ships esbuild even on production installs. Exercise its native
-// executable on the target platform instead of relying on a package.json check.
+// Verify that react-email can use the staged binary with downloads disabled.
 const email = createRequire(import.meta.resolve("@kaneo/email"));
 const renderer = createRequire(email.resolve("react-email"));
-renderer("esbuild").transformSync("const ok = true");
+const esbuild = renderer("esbuild");
+const fromEsbuild = createRequire(renderer.resolve("esbuild"));
+const native = fromEsbuild(
+  `@esbuild/${process.platform}-${process.arch}/package.json`,
+);
+assert.equal(native.version, esbuild.version);
+esbuild.transformSync("const ok = true");
