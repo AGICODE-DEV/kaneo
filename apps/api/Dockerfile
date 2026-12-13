@@ -19,12 +19,11 @@ COPY packages/mcp/package.json ./packages/mcp/
 COPY apps/api/package.json ./apps/api/
 
 # Install dependencies
-# Resolve both release CPUs from the frozen lockfile. The bind mount keeps
-# this builder-only setting out of the production workspace.
+# Keep the same CPU selection through compilation so pnpm does not reinstall.
+# The production workspace uses the original configuration from the context.
 ARG BUILDARCH
 RUN --mount=type=cache,id=kaneo-pnpm12-node24-musl-${BUILDARCH},target=/pnpm/store,sharing=locked \
   --mount=type=cache,id=kaneo-pnpm12-registry-metadata,target=/root/.cache/pnpm,sharing=locked \
-  --mount=type=bind,source=pnpm-workspace.yaml,target=/app/pnpm-workspace.yaml,rw \
   printf '\nsupportedArchitectures:\n  cpu: [current, x64, arm64]\n' >> pnpm-workspace.yaml && \
   pnpm install --prefer-offline --frozen-lockfile --store-dir=/pnpm/store
 
@@ -40,18 +39,18 @@ COPY apps/api ./apps/api
 
 # Build email package first
 WORKDIR /app/packages/email
-RUN pnpm run build
+RUN --network=none pnpm run build
 
 # Build permissions package
 WORKDIR /app/packages/permissions
-RUN pnpm run build
+RUN --network=none pnpm run build
 
 # Build importers package
 WORKDIR /app/packages/importers
-RUN pnpm run build
+RUN --network=none pnpm run build
 
 WORKDIR /app/apps/api
-RUN pnpm run build
+RUN --network=none pnpm run build
 
 ARG TARGETARCH
 RUN --mount=type=bind,source=deploy/stage-esbuild.mjs,target=/app/apps/api/stage-esbuild.mjs \
@@ -63,7 +62,7 @@ FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d
 WORKDIR /app
 
 # Keep the production inputs identical to Dockerfile.kaneo for layer reuse.
-COPY --from=builder /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --from=builder /app/patches ./patches
 COPY --from=builder /app/apps/api/package.json ./apps/api/
 COPY --from=builder /app/packages/typescript-config/package.json ./packages/typescript-config/
