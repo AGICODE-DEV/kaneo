@@ -2,3 +2,9 @@
 # trailing carriage return to commitlint and every commit fails on Unix.
 .husky/* text eol=lf
 apps/docs/openapi.json text eol=lf
+
+# These files run inside Linux images built from Windows and Unix checkouts.
+deploy/kaneo-entrypoint.sh text eol=lf
+apps/web/runtime-storage.sh text eol=lf
+apps/web/env.sh text eol=lf
+apps/web/env.awk text eol=lf
