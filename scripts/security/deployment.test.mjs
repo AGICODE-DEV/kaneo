@@ -84,6 +84,11 @@ test("minimal Compose configuration uses matching DB defaults without a publishe
     assert.equal(config.services.postgres.environment.AUTH_SECRET, undefined);
     assert.equal(config.services.postgres.ports, undefined);
     assert.match(config.services.postgres.healthcheck.test[1], /POSTGRES_USER/);
+    assert.match(config.services.kaneo.healthcheck.start_period, /^5m(0s)?$/);
+    assert.match(
+      readFileSync(path.join(root, "Dockerfile.kaneo"), "utf8"),
+      /--start-period=5m /,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

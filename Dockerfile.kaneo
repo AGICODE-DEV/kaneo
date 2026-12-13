@@ -147,7 +147,8 @@ ENV TMPDIR=/var/lib/kaneo/tmp
 USER 1001:0
 EXPOSE 5173
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+# Allow the web assets to be prepared before the API's own startup deadline.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5m --retries=3 \
   CMD wget -Y off --no-verbose --tries=1 --spider http://127.0.0.1:5173/api/health || exit 1
 
 CMD ["/usr/local/bin/kaneo-entrypoint.sh"]

@@ -81,6 +81,10 @@ the public placeholders in `apps/web/.env.production`. Pass credentials at
 runtime or through the optional BuildKit secret for Sentry uploads.
 The bundled launcher allows 180 seconds for API startup by default. Set
 `KANEO_STARTUP_TIMEOUT_SECONDS` higher before a known long migration.
+The bundled health check allows five minutes for initial web configuration
+and API initialization. The separate API allows three minutes. A successful
+probe marks the container healthy immediately. If you increase the launcher
+timeout, adjust the Compose health check's `start_period` to cover it too.
 
 Review upstream Node and nginx security updates when preparing releases.
 Resolve each tag with `docker buildx imagetools inspect` and update its

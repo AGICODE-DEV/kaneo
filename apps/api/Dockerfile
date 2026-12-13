@@ -114,8 +114,8 @@ USER appuser
 WORKDIR /app/apps/api
 EXPOSE 1337
 
-# Add health check
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+# Local Compose waits for this probe while the API applies migrations.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=3m --retries=3 \
   CMD wget -Y off --no-verbose --tries=1 --spider http://127.0.0.1:1337/api/health || exit 1
 
 CMD ["node", "--enable-source-maps", "dist/index.js"]
